@@ -5,13 +5,22 @@
 import os
 import pathlib
 
-from dotenv import load_dotenv
+from dotenv import dotenv_values, load_dotenv
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / ".env")
 
-# 예전 이름(LANGFUSE_HOST)만 읽는 버전에서도 동작하도록 같이 채워 둔다
-if os.getenv("LANGFUSE_BASE_URL") and not os.getenv("LANGFUSE_HOST"):
+# (P-103, 11.23) 랭퓨즈 키·주소는 이 저장소 .env 값을 쓴다. load_dotenv는 컴퓨터에 이미 있는 환경 변수를 덮지 않아서,
+#   다른 프로젝트(AI 교차검토) 키를 Windows 사용자 환경 변수로 넣어 두면 이 챗봇의 기록이 그 프로젝트로 갔다
+_ENV_FILE = dotenv_values(ROOT / ".env") if (ROOT / ".env").exists() else {}
+for _k in ("LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY", "LANGFUSE_BASE_URL", "LANGFUSE_HOST"):
+    if _ENV_FILE.get(_k):
+        os.environ[_k] = _ENV_FILE[_k]
+
+# 예전 이름(LANGFUSE_HOST)만 읽는 버전에서도 동작하도록 같이 채워 둔다 (.env에 주소가 있으면 그 주소로)
+if _ENV_FILE.get("LANGFUSE_BASE_URL") and not _ENV_FILE.get("LANGFUSE_HOST"):
+    os.environ["LANGFUSE_HOST"] = _ENV_FILE["LANGFUSE_BASE_URL"]
+elif os.getenv("LANGFUSE_BASE_URL") and not os.getenv("LANGFUSE_HOST"):
     os.environ["LANGFUSE_HOST"] = os.environ["LANGFUSE_BASE_URL"]
 
 OPENROUTER_BASE_URL = os.getenv("OPENROUTER_BASE_URL", "https://openrouter.ai/api/v1")
@@ -33,6 +42,7 @@ NODE_REASONING = {
     "n0_rewrite": {"effort": "low"},
     "n2_llm_normalize": {"effort": "low"},
     "n3_intent": {"effort": "low"},
+    "n3_risk": {"effort": "low"},  # P-098 하소연에서 위험 신호를 한 번 더 묻는 짧은 호출 (한 단어 출력)
     # P-015: 말투 규칙이 늘면서 답변 생성이 문항당 최대 2.6만 토큰·160초를 생각에 썼다 → 생각에 쓸 토큰 상한
     "n5_answer": {"max_tokens": 1024},
     # P-028: 출력 상한(2,500)에 걸려 답이 잘렸을 때 한 번 다시 쓰는 호출. 생각을 더 줄인다

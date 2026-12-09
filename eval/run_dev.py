@@ -707,6 +707,8 @@ def main():
                 state, trace_id = run_turn(
                     graph, r["질문"], mode=mode, tags=[r["세트"], set_label, "단발"],
                     metadata={"item_id": r["id"], "eval_run": run_id, "rep": rep}, trace_name=f"{prefix}-{r['id']}-{mode}{tail}")
+                if state.get("_error"):  # 6차 정할 것 9: 고정 오류 문구로 끝난 턴은 예전처럼 오류 칸에 남긴다
+                    raise RuntimeError(state["_error"])
                 s = summarize(state)
                 match, memo = intent_check(s, exp_intent, exp_reason, r.get("기대_행동", ""), mode, r.get("허용_의도", ""))
                 auto = norm_check(row["풀이_정답"], state.get("norm_log") or [])
@@ -740,6 +742,8 @@ def main():
                         tags=[r["세트"], set_label, "멀티턴"], session_id=f"{prefix}-{sc}-{mode}{tail}-{run_id}",
                         metadata={"item_id": f"{sc}-{r['턴']}", "eval_run": run_id, "rep": rep},
                         trace_name=f"{prefix}-{sc}-t{r['턴']}-{mode}{tail}")
+                    if state.get("_error"):
+                        raise RuntimeError(state["_error"])
                     s = summarize(state)
                     i_match, memo = intent_check(s, exp_intent, exp_reason, r["기대_행동"], mode, r.get("허용_의도", ""))
                     r_match = int(s["재구성_결과"].strip() == r["재구성_정답"].strip())

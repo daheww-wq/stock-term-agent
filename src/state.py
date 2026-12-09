@@ -32,6 +32,7 @@ class AgentState(TypedDict, total=False):
     terms: list[str]
     term_fixes: list[str]     # 용어 보정 기록 (P-027): "평가손실 → 평가손실 상태가 되다"
     intent_override: str      # 매매 판단 안전망이 의도를 바꿨으면 기록 (P-044)
+    risk_signal: str          # (P-098) 하소연에서 다시 물은 위험 신호: 있음 / 애매 / 없음 / ""(묻지 않음)
     ticker: str
 
     # 4 용어 사전 조회
@@ -79,6 +80,7 @@ def turn_input(raw_query: str, mode: str = "C") -> dict[str, Any]:
         "terms": [],
         "term_fixes": [],
         "intent_override": "",
+        "risk_signal": "",
         "ticker": "",
         "term_info": [],
         "related_terms": [],

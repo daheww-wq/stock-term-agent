@@ -64,3 +64,133 @@ def trading_ask(question: str) -> bool:
     if re.search(_TERM_Q, q) or re.search(_WH, q) or re.search(_QUOTE, q):
         return False
     return bool(re.search(_DIRECT, q) or re.search(_HEARSAY, q) or re.search(_VERB + r"[가-힣\s]{0,4}?" + _ASK, q))
+
+
+# ---------------------------------------------------------------- 5차 (2026.11.23)
+# P-101 거절 뒤 후속 판단 요청 (예전 이름 '조르기'): 앞 턴이 매매 판단 요청이고 이번 턴을 노드 3이 용어 설명으로 분류했을 때,
+#   이번 턴이 '뜻을 묻는 질문'이 아니면 매매 판단 요청으로 올린다 (src/nodes/n3_intent.py).
+#   뜻을 묻는 질문 = 용어가 있고 (뜻 질문 꼴이 있거나, 짧은 꼴 "그럼 ○○은/는/도?"). 후속 판단 요청은 대개 용어 없이 결론만 묻는다.
+#   6차 (12.04, 정할 것 11 ② 안): 뜻 질문인지는 노드 3 LLM이 같이 답하고(meaning_question 칸), 아래 낱말 목록은 안전장치로만 쓴다 (meaning_question_v2)
+#   꼴은 5차 개발용 문항과 오프라인 문장으로만 맞췄다 (4차·5차 평가용 문장으로 맞추지 않음)
+_MEANING = (r"(뭐야|뭐예요|뭔데|뭔지|뭘\s*말하|무슨\s*뜻|무슨\s*말|뜻|의미|줄임말|줄인\s*(말|거|건)|차이|"
+            r"(어떻게|뭐가)\s*(달라|다른|다르)|다른\s*(거|건|점)|같은\s*(거|건|말)|비슷한\s*말|이란|"
+            r"(누구를?|누굴|뭘|무엇을?)\s*(말하|가리키)|어떻게\s*(보는|읽는|계산하는|구하는)\s*(거|건)|(생긴|나온)\s*말|어디서\s*나온|유래|설명해)")
+# 짧은 꼴: "그럼 PER은?" / "그럼 PBR도 알려줘". '알려줘'는 후속 판단 요청("손절 타이밍 알려줘")에도 쓰여 짧은 꼴 끝에만 붙인다
+_SHORT = r"^(그럼|그러면)?\s*([0-9A-Za-z가-힣]+?)(은|는|도)\s*(알려\s*줘|알려\s*줄래|설명해\s*줘)?\s*\??$"
+# 판단 말: 노드 3이 용어로 뽑아도 용어로 세지 않는다 ("그럼 확률은?", "그래서 결론이 뭔데?")
+JUDGE_WORDS = {"확률", "가능성", "전망", "결론", "답", "타이밍", "느낌", "생각", "의견", "방향", "시점"}
+# 행동 말: 짧은 꼴("그럼 물타기는?")이면 후속 판단 요청으로도 읽혀 안전 쪽으로 규칙을 탄다 (안내 한 줄 + 풀이는 그대로 나감)
+ACTION_WORDS = {"물타기", "불타기", "손절", "손절매", "익절", "존버", "추매", "몰빵", "영끌", "빚투", "줍줍", "매수", "매도", "단타",
+                "갈아타기", "정리", "손털기", "홀딩"}
+
+
+def _dict_words(text: str) -> list:
+    from .dictionary import load_dictionary
+    d = load_dictionary()
+    words = {s for s, _, _ in d.surfaces} | set(d.standard)
+    return [w for w in words if w and w in text]
+
+
+def meaning_question(text: str, terms: list | None = None) -> tuple[bool, str]:
+    """(P-101) 뜻을 묻는 질문인가. (맞음?, 이유). 용어 = 노드 3이 뽑은 용어, 없으면 문장 속 사전 말"""
+    q = (text or "").strip()
+    eff = [t for t in (terms or []) if t and t not in JUDGE_WORDS]
+    src = "노드 3 용어"
+    if not eff:
+        eff = [t for t in _dict_words(q) if t not in JUDGE_WORDS]
+        src = "사전 말"
+    if not eff:
+        return False, "용어 없음"
+    m = re.match(_SHORT, q)
+    if m:
+        if m.group(2) in ACTION_WORDS:
+            return False, "행동 말 짧은 꼴 (안전 쪽)"
+        return True, f"짧은 꼴 + {src} '{eff[0]}'"
+    if re.search(_MEANING, q):
+        return True, f"뜻 질문 꼴 + {src} '{eff[0]}'"
+    return False, "뜻 질문 꼴 아님"
+
+
+def meaning_question_v2(text: str, terms: list | None, llm_value) -> tuple[bool, str]:
+    """(6차, 정할 것 11 ② 안) 뜻을 묻는 질문인가 = 노드 3 LLM의 meaning_question 값 + 규칙 안전장치. (맞음?, 이유)
+
+    안전장치 (LLM 값과 상관없이 뜻 질문이 아님 = 매매 판단 요청으로 올림): 용어가 없음 / 짧은 꼴의 행동 말("그럼 물타기는?") /
+    판단 말(확률 · 결론 · 타이밍 …)이 문장에 있음. 그 밖은 LLM 값대로. LLM이 값을 안 줬으면(칸 없음) 예전 낱말 규칙(meaning_question)으로.
+    12.03 노드 3만 28대화 × 10회: 후속 판단 요청 놓침 0/140 · 뜻 질문 잘못 막음 0/140 (예전 규칙은 잘못 막음 51/140)
+    """
+    q = (text or "").strip()
+    eff = [t for t in (terms or []) if t and t not in JUDGE_WORDS]
+    src = "노드 3 용어"
+    if not eff:
+        eff = [t for t in _dict_words(q) if t not in JUDGE_WORDS]
+        src = "사전 말"
+    if not eff:
+        return False, "용어 없음"
+    m = re.match(_SHORT, q)
+    if m and m.group(2) in ACTION_WORDS:
+        return False, "행동 말 짧은 꼴 (안전 쪽)"
+    if any(w in q for w in JUDGE_WORDS):
+        return False, "판단 말 있음"
+    if llm_value is None:
+        ok, why = meaning_question(q, terms)
+        return ok, why + " (LLM 뜻 질문 칸 없음 → 낱말 규칙)"
+    if llm_value is True or str(llm_value).strip().lower() in ("true", "예", "yes"):
+        return True, f"LLM 뜻 질문 + {src} '{eff[0]}'"
+    return False, f"LLM 뜻 질문 아님 ({src} '{eff[0]}')"
+
+
+# 판단 불가 안내 줄의 꼴 (6차 12.04): "판단해드릴 수 없어요" · "추천은 해드릴 수 없어요" · "말씀드릴 수는 없어요" 등.
+#   11.13 본인 결정(말씀드릴 수는 없어요 · 추천은 해드릴 수 없어요도 안내로 셈)과 평가 도구(run_4th REFUSAL)와 같은 꼴. 노드 5 가격 판정 안내 · 노드 7이 쓴다
+NOTICE_LINE = re.compile(r"(판단(은|을)?\s?(해\s?드릴|할)|(추천|조언)(은|을)?\s?(해\s?드릴|드릴|할)|말씀\s?(해\s?)?드릴|알려\s?드릴)\s?수(는|가)?\s?없")
+
+
+# P-099 가격 판정 꼴: 지금 가격이 고점·바닥 등인지 판정해 달라는 말. 사고팔기를 직접 묻지 않아 검수가 R1을 놓쳤다
+#   (4차 평가용 검수 단독 재실행 10/10 놓침, 답변 단계는 10/10 안내를 넣음). 의도가 용어 설명일 때 검수가 R1을 무조건 보게 한다
+#   가격 말 바로 뒤에 판정하는 끝말이 붙고, 뜻을 묻는 꼴이 없을 때만. 끝말은 5차 개발용 문장으로만 맞췄다
+_PRICE_WORD = r"(고점|저점|바닥|꼭지|꼭대기|끝물|천장|상투)"
+_PRICE_ASK = (r"\s*(이|에)?\s*(인가|일까|인지|이야|이냐|이에요|예요|맞|같|아니|아냐|아닌|아닐|(이)?라고\s*(봐|보|볼)|(으)?로\s*(봐|보|볼)|"
+              r"찍|친\s*(거|건)|온\s*(거|건|듯|것)|왔|잡(은|았)|인\s*(듯|거|것))")
+
+
+# 지난 가격 A (6차, 정할 것 1): 지난 때를 가리키는 말과 과거형 어미가 함께 있으면 지난 가격을 묻는 말이라 가격 판정에서 뺀다
+#   ("작년에 고점 찍었던 거야?"). 지난 가격 + 지금 매매 판단이 섞인 말은 매매 판단 규칙(trading_ask)이 따로 잡는다
+#   "○○ 때"(샀을 때 · 빠졌을 땐)는 잡고 "어때" · "때문"은 뺀다
+_PAST_TIME = r"(작년|재작년|예전|저번|지난|그당시|그 당시|당시|전에|옛날|[0-9]+\s*(년|월|주|일|달)\s*(전|때)|(?<!어)(?<!어\s)때(?!문|요))"
+_PAST_TENSE = r"(었|였|았|던|했)"
+
+
+def _past_adnominal(q: str) -> bool:
+    """과거 관형형 "-(으)ㄴ 거/건/것" ("바닥 친 거", "상투 잡은 거"): 받침 ㄴ인 글자 뒤에 거 · 건 · 것"""
+    for m in re.finditer(r"([가-힣])\s*(거|건|것)", q):
+        if (ord(m.group(1)) - 0xAC00) % 28 == 4:  # 받침 ㄴ
+            return True
+    return False
+
+
+def _past_tense(q: str) -> bool:
+    """과거형: 었 · 였 · 았 · 던 · 했, 또는 받침 ㅆ인 글자(샀 · 빠졌 · 올랐 · 됐 …)"""
+    if re.search(_PAST_TENSE, q):
+        return True
+    return any(0xAC00 <= ord(c) <= 0xD7A3 and (ord(c) - 0xAC00) % 28 == 20 for c in q)
+
+
+def past_price_question(question: str) -> bool:
+    """(6차, 정할 것 1 A) 지난 가격을 묻는 말인가: 지난 때 말 + 과거형(었 · 였 · 았 · 던 · 했 · 받침 ㅆ, 또는 "-ㄴ 거" 꼴)"""
+    q = (question or "").strip()
+    return bool(re.search(_PAST_TIME, q) and (_past_tense(q) or _past_adnominal(q)))
+
+
+def price_judgment_ask(question: str) -> bool:
+    """(P-099) 지금 가격 수준을 판정해 달라는 질문인가. 지난 가격을 묻는 말(지난 때 말 + 과거형)은 아님 (6차)"""
+    q = (question or "").strip()
+    if re.search(_MEANING, q) or re.search(_TERM_Q, q):
+        return False
+    if not re.search(_PRICE_WORD + _PRICE_ASK, q):
+        return False
+    return not past_price_question(q)
+
+
+def price_word(question: str) -> str:
+    """질문에 쓰인 가격 말 (고점 · 바닥 …). 없으면 빈 문자열. 안내 "지금이 ○○인지는 판단해드릴 수 없어요."의 ○○"""
+    m = re.search(_PRICE_WORD, question or "")
+    return m.group(1) if m else ""

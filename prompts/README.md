@@ -5,6 +5,7 @@
 | n0_rewrite.md | 0 질문 재구성 | 재구성한 질문 한 줄 |
 | n2_llm_normalize.md | 2 LLM 정규화 | JSON (additions[confidence 확신·짐작 포함], unresolved) |
 | n3_intent.md | 3 의도 분류 | JSON (intent, out_reason, intent_reason, terms, ticker) |
+| n3_risk.md | 3 의도 분류 안의 위험 신호 다시 묻기 (P-098, 11.23). 하소연으로 분류된 말만 | 한 단어 (있음 / 애매 / 없음) |
 | n5_answer.md | 5 답변 생성 | 답변 본문 |
 | n6_compliance.md | 6 컴플라이언스 검수 | JSON (verdict, violations) |
 | judge_unknown_term.md | 평가용: 사전 밖 용어 채점 (에이전트 노드 아님, eval/judge.py가 채점용 모델로 부름) | JSON (asked_back, hedged_guide, meaning_ok, no_false_fact, beginner_ok, comment) |
@@ -33,6 +34,6 @@
 - 노드 2·3 지침에 표준 용어 목록을 넣지 않았다. LLM이 붙인 풀이에는 "(추정)"이 붙고, 노드 3은 사전 풀이를 우선한다(P-016). 넣으면 설정 A(정규화 없음)도 어휘가 맞춰져서 사전의 효과(RQ2 ② 조회 적중)를 잴 수 없다. 표준 용어는 노드 1의 [풀이]를 통해서만 들어간다
 
 랭퓨즈 Prompts (P-031)
-- 이 폴더의 지침 6개를 랭퓨즈 Prompts에 "stock-term/<파일 이름>"으로 올린다 (scripts/langfuse_setup.py, 측정 실행 --dataset-run). 내용이 바뀐 지침만 새 버전이 된다
+- 이 폴더의 지침 7개(11.23 n3_risk 더함)를 랭퓨즈 Prompts에 "stock-term/<파일 이름>"으로 올린다 (scripts/langfuse_setup.py, 측정 실행 --dataset-run). 내용이 바뀐 지침만 새 버전이 된다
 - 기준은 이 폴더의 파일이다. 랭퓨즈 화면에서 지침을 고치지 않는다 (고쳐도 에이전트는 이 파일을 읽고, 내용이 달라 버전 연결만 끊긴다)
 - 지침을 고친 뒤 설정 스크립트나 측정 실행을 한 번 돌리면 새 버전이 올라가고, 이후 LLM 호출에 그 버전이 연결된다

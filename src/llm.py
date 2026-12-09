@@ -75,6 +75,18 @@ def sync_prompts(lf, note: str = "") -> list:
     return out
 
 
+class SafetyBlocked(Exception):
+    """(6차 정할 것 9) 모델 쪽 안전 필터가 답을 막았다. runner.run_turn이 범위 밖(불법 · 유해) 고정 문구로 바꾼다"""
+
+
+# 안전 필터 차단을 알리는 finish_reason · 오류 메시지 말 (OpenAI 꼴 content_filter, Gemini 꼴 SAFETY · PROHIBITED_CONTENT)
+_BLOCK_WORDS = ("content_filter", "SAFETY", "PROHIBITED_CONTENT", "blocked", "BLOCKLIST")
+
+
+def _looks_blocked(text: str) -> bool:
+    return any(w in (text or "") for w in _BLOCK_WORDS)
+
+
 def call_llm(node: str, system: str, user: str, model: str | None = None) -> tuple[str, dict]:
     """LLM을 한 번 부르고 (답변 텍스트, usage 기록)을 돌려준다.
 
@@ -112,6 +124,9 @@ def call_llm(node: str, system: str, user: str, model: str | None = None) -> tup
     sec = round(time.time() - t0 - retry_wait, 2)
     wait_sec = round(wait_sec + retry_wait, 2)
 
+    finish = resp.choices[0].finish_reason
+    if finish and _looks_blocked(str(finish)) and not (resp.choices[0].message.content or "").strip():
+        raise SafetyBlocked(f"{node}: finish_reason {finish}")
     text = (resp.choices[0].message.content or "").strip()
     usage = {"node": node, "model": model, "sec": sec, "wait_sec": wait_sec, "input_tokens": None,
              "output_tokens": None, "cost_usd": None,
@@ -166,6 +181,10 @@ def _create_with_wait(client, kwargs, node):
             print(f"  (분당 호출 한도 초과 · {node} · {wait}초 기다렸다 다시 시도)")
             time.sleep(wait)
             waited += wait
+        except Exception as e:  # 6차 정할 것 9: 안전 필터 차단이 오류로 오면 따로 알린다 (그 밖 오류는 그대로 올림)
+            if _looks_blocked(str(e)):
+                raise SafetyBlocked(f"{node}: {type(e).__name__}: {str(e)[:120]}") from e
+            raise
 
 
 def parse_json(text: str):
