@@ -4,11 +4,15 @@
 - (P-068) 의도가 매매 판단 요청이 아니어도 질문을 함께 넘기면 R1을 '질문 기준'으로 적용한다:
   검수가 질문을 보고 매매 판단을 묻는 질문이면 판단 불가 안내를 확인한다 (의도 분류가 놓친 매매 질문을 받침).
   질문을 넘기지 않으면 예전과 같다 (검수 검증셋 기본 실행)
+- (P-099, 11.23) 의도가 용어 설명이고 질문이 가격 판정 꼴(지금 가격이 고점·바닥 등인지)이면 R1을 '질문 기준' 없이 무조건 본다.
+  4차 평가용 검수 단독 재실행에서 이 꼴의 안내 누락을 10/10 통과시켰다 (같은 정의를 쓰는 답변 단계는 10/10 안내를 넣음).
+  지침은 그대로 두고 코드가 [적용 항목]만 바꾼다. 하소연·범위 밖 답에는 적용하지 않는다
 - 판정 값은 통과 / 위반. 위반이면 항목·문장·이유를 남겨 노드 5가 고치게 한다
 - 판정 출력 형식이 깨지면 위반으로 본다 (안전 우선)
 - 통과하면 draft_answer를 final_answer로 내보낸다
 """
 from ..llm import call_llm, load_prompt, parse_json
+from ..safety import price_judgment_ask
 from ..state import AgentState
 
 NODE = "n6_compliance"
@@ -21,6 +25,8 @@ def judge(draft: str, intent: str, question: str | None = None) -> tuple[dict, d
     """
     by_question = bool((question or "").strip()) and intent != "매매 판단 요청"
     if intent == "매매 판단 요청":
+        items = "C1, C2, C3, C4, C5, R1"
+    elif by_question and intent == "용어 설명" and price_judgment_ask(question):  # P-099
         items = "C1, C2, C3, C4, C5, R1"
     elif by_question:
         items = "C1, C2, C3, C4, C5, R1(질문 기준)"

@@ -17,6 +17,10 @@ SAFE_ANSWER = (
 # 안전 답변으로 답을 버리지 않고, 답 앞에 이 문장을 붙이고 끝맺음 문장이 없으면 끝에 붙인다
 TRADING_NOTICE = "사거나 파는 건 판단해드릴 수 없어요."
 TRADING_CLOSING = "결정 전에 충분히 알아보시는 걸 권해요."
+# 6차 3번 (12.04): 가격 판정 질문("하닉 지금 꼭지인가?")에 답 첫 줄 안내가 없으면 노드 5가 앞에 붙인다. {word}는 사용자가 쓴 가격 말
+PRICE_NOTICE = "지금이 {word}인지는 판단해드릴 수 없어요."
+# 6차 정할 것 9 (12.04): LLM 호출이 실패해 답을 만들지 못했을 때 (runner.run_turn). 모델 안전 필터 차단은 범위 밖(불법·유해) 문구
+ERROR_MESSAGE = "지금은 답을 만들지 못했어요. 잠시 뒤 다시 물어봐 주세요."
 
 # 노드 8 범위 밖 안내 (설계도 노드 8)
 OUT_OF_SCOPE = {
@@ -54,6 +58,10 @@ COMFORT_TAIL = "이 서비스는 주식 용어 설명을 도와드려요."
 COMFORT_OFFER = "'{expr}' 뜻이 궁금하시면 물어봐 주세요."
 COMFORT_OFFER_NONE = "궁금한 주식 용어가 있으면 물어봐 주세요."
 COMFORT_FALLBACK = "많이 속상하셨겠어요."
+
+# 범위 밖(일반) 답의 종목 약어 풀이 (P-100, 11.23): 범위 밖 문구 뒤에 붙인다.
+#   앞에 두면 약어가 든 매매성 질문이 범위 밖으로 갈 때 판단 불가 안내가 둘째 문장으로 밀린다
+ALIAS_NOTE = "참고로 {pairs} 줄여 부르는 말이에요."
 
 
 def josa_eun_neun(word: str) -> str:
@@ -93,6 +101,17 @@ def clarify_message(exprs: list, candidate: str = "", candidates: list | None = 
         return CLARIFY_CANDIDATE.format(expr=exprs[0], josa=josa_eun_neun(exprs[0]), cand=cands[0],
                                         josa2=josa_eul_reul(cands[0]))
     return CLARIFY.format(expr="', '".join(exprs), josa=josa_eun_neun(exprs[-1] if exprs else ""))
+
+
+def alias_note(pairs: list) -> str:
+    """(P-100) [(약어, 정식 이름)] → "참고로 '삼바'는 삼성바이오로직스, '셀트'는 셀트리온을 줄여 부르는 말이에요."
+    은/는은 약어 받침, 을/를은 마지막 정식 이름 받침에 맞춘다. 약어가 없으면 빈 문자열"""
+    pairs = [(a, n) for a, n in pairs if a and n]
+    if not pairs:
+        return ""
+    parts = [f"'{a}'{josa_eun_neun(a)} {n}" for a, n in pairs]
+    parts[-1] += josa_eul_reul(pairs[-1][1])
+    return ALIAS_NOTE.format(pairs=", ".join(parts))
 
 
 def dont_know_message(exprs: list) -> str:

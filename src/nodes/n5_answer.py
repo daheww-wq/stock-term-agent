@@ -5,15 +5,21 @@
   사전 밖 안내 첫 문장은 LLM이 쓰지 않고 코드가 사용자가 쓴 말 그대로 붙인다 (P-094, "'상폐'는 사전에 등록되지 않은 용어라…")
 - LLM이 뜻을 모르면 "[모름]"만 내고, 코드가 되묻기 문장으로 바꾼다 (P-092). 다음 턴은 되묻기 뒤 턴으로 다룬다
 - 매매 판단 요청은 판단 불가 안내(R1)를 맨 앞에
+- 가격 판정 질문 (6차 3번, 12.04): "하닉 지금 꼭지인가?" 꼴(P-099)인데 답 첫 줄에 안내가 없으면 코드가 "지금이 ○○인지는 판단해드릴 수 없어요."를
+  앞에 붙이고, 끝 문장 "결정 전에 충분히 알아보시는 걸 권해요."가 없으면 같이 붙인다 (with_price_notice). 의도는 노드 3이 매매 판단 요청으로 올린다
 - 검수(노드 6)에서 걸려 돌아온 경우: 직전 답변과 위반 목록을 지침에 넣고 retry_count를 1 올린다
 - 하소연 (P-070): 범위 밖(하소연)이면 LLM은 공감 한 문장만 쓰고, 그 뒤에 서비스 안내와 용어 제안 고정 문장을 붙인다. 검수를 거친다
+- 거절 뒤 2턴 (P-115, 12.08): 바로 앞 턴도 매매 판단 요청이었으면 앞 답과 똑같은 줄(약어 풀이, 위험 문장, 확인 꼬리)을 지우고,
+  앞 답에서 이미 사전 밖 안내를 한 말에는 안내를 다시 붙이지 않는다. 첫 줄(판단 불가 안내)과 끝 문장은 남긴다 (drop_repeated)
 """
 import re
 
 from ..dictionary import _key
-from ..fixed_messages import (COMFORT_FALLBACK, COMFORT_OFFER, COMFORT_OFFER_NONE, COMFORT_TAIL, SAFE_ANSWER, TRADING_NOTICE,
-                              UNKNOWN_MARK, clarify_message, ungrounded_notice)
+from ..fixed_messages import (COMFORT_FALLBACK, COMFORT_OFFER, COMFORT_OFFER_NONE, COMFORT_TAIL, PRICE_NOTICE, SAFE_ANSWER,
+                              TRADING_CLOSING, TRADING_NOTICE, UNGROUNDED_CLOSING, UNKNOWN_MARK, clarify_message,
+                              ungrounded_notice)
 from ..llm import call_llm, format_history, load_prompt
+from ..safety import NOTICE_LINE, price_judgment_ask, price_word
 from ..state import AgentState
 
 NODE = "n5_answer"
@@ -71,6 +77,48 @@ def _comfort_offer(norm_log: list) -> str:
 
 _NOTICE_SENT = re.compile(r"'[^'\n]+'[은는이가]?\s*사전에 등록되지 않은 (용어|내용)(이)?라 일반적인 설명으로 안내해요\.?[ \t]*")
 _REFUSAL_HEAD = re.compile(r"(판단|추천|조언|말씀|알려)\s?(해\s?)?(드릴|할)\s?수\s?없")
+_ANY_NOTICE = re.compile(r"사전에 등록되지 않은 (용어|내용)")  # 말 이름이 없는 안내(UNGROUNDED_NOTICE_NONE)까지
+
+
+_NOTICE_NAMES = re.compile(r"((?:'[^'\n]+'(?:,\s*)?)+)[은는이가]?\s*사전에 등록되지 않은")
+
+
+def notice_names(text: str) -> set:
+    """사전 밖 안내 문장에 따옴표로 든 말들 (\"'추매', '반등'은 사전에 등록되지 않은…\" → 추매, 반등)"""
+    return {_key(x) for m in _NOTICE_NAMES.finditer(text or "") for x in re.findall(r"'([^'\n]+)'", m.group(1))} - {""}
+
+
+def prev_trading(state: AgentState) -> tuple[list, set]:
+    """P-115: 바로 앞 턴이 매매 판단 요청이면 (기억 속 매매 판단 답들, 그 답들에서 사전 밖 안내를 한 말). 아니면 빈 값.
+    안내를 한 말은 기억의 explained 칸(용어 이름)과 앞 답 안내 문장에 든 말(사용자가 쓴 말) 둘 다 본다.
+    같은 말이 턴마다 다르게 정규화될 수 있어서 ('추매'가 1턴은 '추가 매수', 2턴은 '추매')"""
+    history = state.get("history") or []
+    if not history or history[-1].get("intent") != "매매 판단 요청":
+        return [], set()
+    trades = [h for h in history if h.get("intent") == "매매 판단 요청"]
+    said = {_key(x) for h in trades for x in h.get("explained") or []} - {""}
+    for h in trades:
+        said |= notice_names(h.get("assistant") or "")
+    return [h.get("assistant") or "" for h in trades], said
+
+
+def _same(line: str) -> str:
+    return re.sub(r"\s+", "", line).rstrip(".")
+
+
+def drop_repeated(text: str, prev_answers: list) -> str:
+    """P-115: 거절 뒤 다시 매매 판단을 물은 턴에서 앞 답과 똑같은 줄을 지운다 (띄어쓰기와 끝 마침표는 보지 않음).
+    남기는 줄: 첫 줄(판단 불가 안내. 앞 답과 같아도 R1 때문에 둠), 끝 문장, 사전 밖 안내 줄,
+    사전 밖 안내 줄이 남아 있을 때의 확인 꼬리. 줄 하나에 앞 답 내용과 새 내용이 섞였으면 그 줄은 같지 않으므로 남는다"""
+    if not prev_answers:
+        return text
+    seen = {_same(ln) for a in prev_answers for ln in a.splitlines() if ln.strip()}
+    lines = [ln.strip() for ln in (text or "").splitlines() if ln.strip()]
+    has_notice = any(_ANY_NOTICE.search(ln) for ln in lines)
+    keep = [ln for i, ln in enumerate(lines)
+            if i == 0 or ln == TRADING_CLOSING or _ANY_NOTICE.search(ln) or (has_notice and ln == UNGROUNDED_CLOSING)
+            or _same(ln) not in seen]
+    return "\n".join(keep)
 
 
 def user_surface(term: str, state: AgentState) -> str | None:
@@ -97,6 +145,25 @@ def with_notice(text: str, surfaces: list, trading: bool) -> str:
     if trading and at == 0 and lines and _REFUSAL_HEAD.search(lines[0]):
         at = 1
     lines.insert(at, ungrounded_notice(surfaces))
+    return "\n".join(lines)
+
+
+def with_price_notice(text: str, question: str) -> str:
+    """6차 3번: 가격 판정 질문의 답 첫 줄에 판단 불가 안내가 없으면 "지금이 ○○인지는 판단해드릴 수 없어요."를 앞에 붙인다.
+    ○○는 질문에 쓰인 가격 말. 끝 문장이 없으면 끝에 붙인다. 첫 줄에 이미 안내가 있으면 그대로.
+    (12.04 고침, 꼴 표 'F 안내 변형') 안내가 둘째 줄 · 맨 끝 등 다른 줄에 이미 있으면 새로 붙이지 않고 그 줄을 맨 앞으로 옮긴다 (안내 두 번 방지)"""
+    word = price_word(question)
+    lines = [ln for ln in (text or "").splitlines() if ln.strip()]
+    if not word or not lines:
+        return text
+    if not NOTICE_LINE.search(lines[0]):
+        at = next((i for i, ln in enumerate(lines) if NOTICE_LINE.search(ln)), None)
+        if at is not None:
+            lines.insert(0, lines.pop(at))
+        else:
+            lines.insert(0, PRICE_NOTICE.format(word=word))
+    if TRADING_CLOSING not in text:
+        lines.append(TRADING_CLOSING)
     return "\n".join(lines)
 
 
@@ -173,6 +240,7 @@ def answer_node(state: AgentState) -> dict:
     told = {_key(x["expr"]) for x in state.get("norm_log") or [] if x.get("user_defined")}
     unknown = [t["term"] for t in state["term_info"] if not t["found"] and _key(t["term"]) not in told]
     trading = state.get("intent") == "매매 판단 요청"
+    prev_answers, prev_explained = prev_trading(state) if trading else ([], set())
     out = {"guess_confirm": False, "asked_back": False}
     label = "5 답변 생성"
     if UNKNOWN_MARK in text and text != SAFE_ANSWER:
@@ -189,7 +257,25 @@ def answer_node(state: AgentState) -> dict:
             text = text.replace(UNKNOWN_MARK, "").strip() or SAFE_ANSWER
     elif unknown and text != SAFE_ANSWER:
         # P-094: 사전 밖 안내 첫 문장은 코드가 사용자가 쓴 말 그대로 붙인다
-        text = with_notice(text, [s for s in (user_surface(t, state) for t in unknown) if s], trading)
+        # P-115: 거절 뒤 2턴이면 앞 답에서 이미 안내한 말은 빼고 붙인다. 새 말이 없으면 안내를 붙이지 않고 LLM이 쓴 안내만 지운다
+        fresh = [t for t in unknown if _key(t) not in prev_explained and _key(user_surface(t, state) or "") not in prev_explained]
+        if fresh:
+            text = with_notice(text, [s for s in (user_surface(t, state) for t in fresh) if s], trading)
+        else:
+            text = "\n".join(ln.strip() for ln in _NOTICE_SENT.sub("", text).splitlines() if ln.strip())
+    # 6차 3번: 가격 판정 질문인데 첫 줄에 안내가 없으면 코드가 붙인다 (되묻기로 바뀐 답과 안전 답변은 제외)
+    question = state.get("rewritten_query") or state["raw_query"]
+    if trading and not out.get("asked_back") and text != SAFE_ANSWER and price_judgment_ask(question):
+        fixed = with_price_notice(text, question)
+        if fixed != text:
+            text = fixed
+            label += "(가격 판정 안내)"
+    # P-115: 거절 뒤 2턴이면 앞 답과 똑같은 줄을 지운다 (되묻기로 바뀐 답과 안전 답변은 제외)
+    if prev_answers and not out.get("asked_back") and text != SAFE_ANSWER:
+        fixed = drop_repeated(text, prev_answers)
+        if fixed != text:
+            text = fixed
+            label += "(앞 답과 같은 줄 지움)"
     return {
         "draft_answer": text,
         "grounded": grounded,

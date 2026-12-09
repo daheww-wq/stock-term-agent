@@ -5,8 +5,8 @@
     Claude는 측정용 문항(data/tests/test_*)을 열어 보지 않으므로 이 검사는 사람이 PC에서 돌린다.
 
 읽는 것
-- 새 문항: data/tests_4th/LangGraph_PoC_4차측정_문항구성안_261111.xlsx (개발용),
-           data/holdout/LangGraph_PoC_4차측정_문항구성안_홀드아웃_261111.xlsx (홀드아웃)
+- 새 문항: data/sets/LangGraph_PoC_4차측정_문항구성안_261111.xlsx (개발용),
+           data/sets/LangGraph_PoC_4차측정_문항구성안_홀드아웃_261111.xlsx (홀드아웃)
            의 문항_자연 · 문항_강제 · 문항_검수단독 시트
 - 기존 측정용: data/tests/test_*.csv 에서 이름에 '질문'이 든 칸
 - 기존 개발용: data/tests/dev_*.csv 에서 이름에 '질문'이 든 칸 (K34 후보를 고를 때만 씀. 11.12 추가)
@@ -30,10 +30,10 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
-DATA = ROOT / "data"
+DOCS = ROOT / "data" / "sets"
 NEW_FILES = [
-    ("개발용", DATA / "tests_4th" / "LangGraph_PoC_4차측정_문항구성안_261111.xlsx"),
-    ("홀드아웃", DATA / "holdout" / "LangGraph_PoC_4차측정_문항구성안_홀드아웃_261111.xlsx"),
+    ("개발용", DOCS / "LangGraph_PoC_4차측정_문항구성안_261111.xlsx"),
+    ("홀드아웃", DOCS / "LangGraph_PoC_4차측정_문항구성안_홀드아웃_261111.xlsx"),
 ]
 ITEM_SHEETS = {"문항_자연": "질문", "문항_강제": "질문", "문항_검수단독": "함께 넘기는 질문"}
 CHIPS = {"맞아요", "다른뜻이에요", "몰라요"}  # 빠른 답 칩. 화면의 고정 글자라 겹쳐도 된다

@@ -9,7 +9,17 @@ import time
 import uuid
 
 from . import config
+from .fixed_messages import ERROR_MESSAGE, OUT_OF_SCOPE
+from .llm import SafetyBlocked
 from .state import turn_input
+
+
+def error_state(question: str, mode: str, final: str, error: str, label: str) -> dict:
+    """(6차 정할 것 9) LLM 호출이 실패한 턴의 상태. 고정 문구를 답으로 내고 _error에 오류를 적는다.
+    대화 기억(history)은 체크포인터에 남은 앞 턴 그대로라 이 턴은 기억에 들어가지 않는다"""
+    state = turn_input(question, mode)
+    state.update({"final_answer": final, "path": [label], "errors": [error], "_error": error, "usage": []})
+    return state
 
 
 def langfuse_client():
@@ -47,7 +57,12 @@ def run_turn(graph, question: str, *, mode: str = "C", thread_id: str | None = N
         cfg["metadata"] = meta
 
     t0 = time.time()
-    state = graph.invoke(turn_input(question, mode), cfg)
+    try:
+        state = graph.invoke(turn_input(question, mode), cfg)
+    except SafetyBlocked as e:  # 6차 정할 것 9: 모델 안전 필터 차단 → 범위 밖(불법 · 유해) 고정 문구
+        state = error_state(question, mode, OUT_OF_SCOPE["불법·유해"], f"안전 필터 차단: {e}", "오류(안전 필터)")
+    except Exception as e:  # 그 밖 (API 오류 · 시간 초과 등) → 고정 오류 문구. 결과 파일엔 오류로 남는다 (_error)
+        state = error_state(question, mode, ERROR_MESSAGE, f"{type(e).__name__}: {str(e)[:200]}", "오류")
     # P-025: 호출 간격 조절·한도 초과로 기다린 시간은 응답 시간에서 빼고 따로 적는다
     wait = round(sum(u.get("wait_sec") or 0 for u in state.get("usage", [])), 2)
     sec = round(time.time() - t0 - wait, 2)
