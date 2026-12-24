@@ -10,7 +10,7 @@ flowchart TD
     T2 -->|"'맞아요', '네'뿐"| V1["<b>8 짧은 수긍 고정 문구</b><br/><small>네, 더 궁금한 주식 용어가 있으면 물어봐 주세요.</small>"]
     T2 -->|"앞 턴이 사전 밖 용어 설명이고<br/>'…래'로 뜻을 말함"| UT["<b>사용자 설명으로 적음 (코드)</b><br/><small>LLM을 부르지 않음</small>"]
     UT -->|"3 의도 분류 → 5 답변"| U4
-    T2 -->|"앞 턴이 매매 판단 요청이고<br/>이번 말이 뜻을 묻는 질문이 아님"| U6["<b>매매 판단 요청으로 (5, 6차)</b><br/><small>후속 판단 요청. 첫 문장에 판단 불가 안내<br/>하소연 꼴이어도 거절 바로 다음 턴이면 같음</small>"]
+    T2 -->|"앞 턴이 매매 판단 요청이고<br/>이번 말이 뜻을 묻는 질문이 아님"| U6["<b>매매 판단 요청으로 (5, 6차)</b><br/><small>후속 판단 요청. 첫 문장에 판단 불가 안내<br/>하소연 유형이어도 거절 바로 다음 턴이면 같음</small>"]
     T2 -->|"그 밖"| U5
     classDef llm fill:#eef3ff,stroke:#1d4ed8,stroke-width:2.5px,color:#1d4ed8
     classDef dec fill:#f3f4f7,stroke:#9aa3b5,stroke-width:1.2px
